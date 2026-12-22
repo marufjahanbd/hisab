@@ -1,6 +1,8 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'screens/account_screen.dart';
+import 'screens/auth_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/modules/personal_modules.dart';
 import 'screens/modules_screen.dart';
@@ -31,7 +33,37 @@ class HisabApp extends StatelessWidget {
           theme: AppTheme.lightTheme(),
           darkTheme: AppTheme.darkTheme(),
           themeMode: StorageService.themeMode,
-          home: const MainShell(),
+          home: const _AuthGate(),
+        );
+      },
+    );
+  }
+}
+
+class _AuthGate extends StatefulWidget {
+  const _AuthGate();
+
+  @override
+  State<_AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<_AuthGate> {
+  bool _skippedOffline = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!AuthService.isFirebaseReady || _skippedOffline) {
+      return const MainShell();
+    }
+    return StreamBuilder<User?>(
+      stream: AuthService.authStateChanges,
+      builder: (context, snapshot) {
+        final user = snapshot.data ?? AuthService.currentUser;
+        if (user != null) {
+          return const MainShell();
+        }
+        return AuthScreen(
+          onSkip: () => setState(() => _skippedOffline = true),
         );
       },
     );
@@ -90,10 +122,26 @@ class _MainShellState extends State<MainShell> {
         index: _tabIndex,
         children: pages,
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (i) => setState(() => _tabIndex = i),
-        destinations: const [
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).brightness == Brightness.dark
+              ? AppTheme.darkCard
+              : AppTheme.lightCard,
+          border: Border(
+            top: BorderSide(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? AppTheme.darkBorder
+                  : AppTheme.lightBorder,
+              width: 1,
+            ),
+          ),
+        ),
+        child: NavigationBar(
+          elevation: 0,
+          surfaceTintColor: Colors.transparent,
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (i) => setState(() => _tabIndex = i),
+          destinations: const [
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
             selectedIcon: Icon(Icons.home_rounded),
@@ -120,6 +168,7 @@ class _MainShellState extends State<MainShell> {
             label: 'Account',
           ),
         ],
+      ),
       ),
     );
   }

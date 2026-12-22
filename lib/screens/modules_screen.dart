@@ -227,25 +227,28 @@ class _ModulesScreenState extends State<ModulesScreen> {
                           crossAxisCount: 3,
                           mainAxisSpacing: 10,
                           crossAxisSpacing: 10,
-                          childAspectRatio: 0.86,
+                          childAspectRatio: 0.72,
                         ),
                         itemCount: visible.length,
                         itemBuilder: (_, i) {
                           final m = visible[i];
                           return Card(
+                            clipBehavior: Clip.antiAlias,
                             child: InkWell(
                               onTap: m.onTap,
                               borderRadius: BorderRadius.circular(20),
                               child: Padding(
-                                padding: const EdgeInsets.all(10),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 10),
                                 child: Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     CircleAvatar(
-                                      radius: 22,
+                                      radius: 20,
                                       backgroundColor:
                                           m.color.withValues(alpha: 0.14),
-                                      child: Icon(m.icon, color: m.color),
+                                      child: Icon(m.icon,
+                                          color: m.color, size: 22),
                                     ),
                                     const SizedBox(height: 8),
                                     Text(
@@ -255,17 +258,19 @@ class _ModulesScreenState extends State<ModulesScreen> {
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w700,
-                                        fontSize: 12.5,
+                                        fontSize: 12,
+                                        height: 1.2,
                                       ),
                                     ),
-                                    const SizedBox(height: 2),
+                                    const SizedBox(height: 3),
                                     Text(
                                       m.subtitle,
                                       textAlign: TextAlign.center,
-                                      maxLines: 1,
+                                      maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 11,
+                                        fontSize: 10.5,
+                                        height: 1.2,
                                         color: Theme.of(context).hintColor,
                                       ),
                                     ),

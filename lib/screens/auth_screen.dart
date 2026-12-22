@@ -4,9 +4,14 @@ import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
 
 class AuthScreen extends StatefulWidget {
-  const AuthScreen({super.key, this.initialSignUp = false});
+  const AuthScreen({
+    super.key,
+    this.initialSignUp = false,
+    this.onSkip,
+  });
 
   final bool initialSignUp;
+  final VoidCallback? onSkip;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
@@ -69,7 +74,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 : 'Logged in & synced!'),
           ),
         );
-        Navigator.pop(context, true);
+        Navigator.maybePop(context, true);
       }
     } on FirebaseAuthException catch (e) {
       if (mounted) {
@@ -234,6 +239,15 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
               ],
             ),
+            if (widget.onSkip != null) ...[
+              const SizedBox(height: 8),
+              Center(
+                child: TextButton(
+                  onPressed: widget.onSkip,
+                  child: const Text('Continue offline without account'),
+                ),
+              ),
+            ],
           ],
         ),
       ),
