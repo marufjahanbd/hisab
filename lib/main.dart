@@ -6,12 +6,14 @@ import 'screens/modules/personal_modules.dart';
 import 'screens/modules_screen.dart';
 import 'screens/statistics_screen.dart';
 import 'screens/tips_screen.dart';
+import 'services/auth_service.dart';
 import 'services/storage_service.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await StorageService.init();
+  await AuthService.tryInitFirebase();
   runApp(const HisabApp());
 }
 

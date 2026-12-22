@@ -1,0 +1,315 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures under
+// each authenticated user's isolated namespace (/users/{userId}):
+//
+// Document: users/{userId}
+// Document ID: Firebase Auth UID (must match request.auth.uid)
+// Fields:
+//   - name: string (required, 0..100 chars) - User display name
+//   - email: string (required, empty or valid email, 0..254 chars) - User email
+//   - currency: string (required, 1..10 chars) - Preferred currency symbol
+//   - updatedAt: timestamp (required) - Server timestamp of last sync
+//
+// Subcollection: users/{userId}/txns/{docId}
+// Document ID: Sanitized local transaction key
+// Fields:
+//   - title: string (required, 0..200 chars)
+//   - amount: number (required, >= 0)
+//   - isExpense: bool (required)
+//   - date: string (required, ISO 8601 date string, <= 64 chars)
+//   - category: string (required, 0..100 chars)
+//
+// Subcollection: users/{userId}/debts/{docId}
+// Document ID: Debt entry ID
+// Fields:
+//   - id: string (required, 1..128 chars, immutable)
+//   - personName: string (required, 0..150 chars)
+//   - amount: number (required, >= 0)
+//   - isPayable: bool (required)
+//   - createdAt: string (required, ISO 8601 date string, <= 64 chars, immutable)
+//   - phone: string (required, 0..40 chars)
+//   - note: string (required, 0..1000 chars)
+//   - isSettled: bool (required)
+//
+// Subcollection: users/{userId}/savings/{docId}
+// Document ID: Savings goal ID
+// Fields:
+//   - id: string (required, 1..128 chars, immutable)
+//   - title: string (required, 0..150 chars)
+//   - targetAmount: number (required, >= 0)
+//   - savedAmount: number (required, >= 0)
+//   - createdAt: string (required, ISO 8601 date string, <= 64 chars, immutable)
+//
+// Subcollection: users/{userId}/budgets/{docId}
+// Document ID: Budget item ID
+// Fields:
+//   - id: string (required, 1..128 chars, immutable)
+//   - category: string (required, 0..100 chars)
+//   - limitAmount: number (required, >= 0)
+//   - monthKey: string (required, yyyy-MM format, <= 20 chars)
+//
+// Subcollection: users/{userId}/baki/{docId}
+// Document ID: Baki customer ID
+// Fields:
+//   - id: string (required, 1..128 chars, immutable)
+//   - customerName: string (required, 0..150 chars)
+//   - phone: string (required, 0..40 chars)
+//   - dueAmount: number (required, >= 0)
+//   - updatedAt: string (required, ISO 8601 date string, <= 64 chars)
+//   - note: string (required, 0..1000 chars)
+//
+// Subcollection: users/{userId}/notes/{docId}
+// Document ID: Note ID
+// Fields:
+//   - id: string (required, 1..128 chars, immutable)
+//   - title: string (required, 0..200 chars)
+//   - body: string (required, 0..10000 chars)
+//   - createdAt: string (required, ISO 8601 date string, <= 64 chars, immutable)
+//
+// Subcollection: users/{userId}/tasks/{docId}
+// Document ID: Task ID
+// Fields:
+//   - id: string (required, 1..128 chars, immutable)
+//   - title: string (required, 0..300 chars)
+//   - isDone: bool (required)
+//   - createdAt: string (required, ISO 8601 date string, <= 64 chars, immutable)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the userId namespace
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID hasn't been tampered with on create (when uid field is used)
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update (when uid field is used)
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length within inclusive bounds
+    function validString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate email format (or empty string when email is not yet set)
+    function isValidEmailOrEmpty(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        (email == '' ||
+         email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"));
+    }
+
+    // Validate ISO 8601 date string format (YYYY-MM-DDTHH:MM:SS...)
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() <= 64 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    // Validate non-negative finite number
+    function isNonNegativeNumber(val) {
+      return val is number && val >= 0;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUserProfile(data) {
+      return hasOnlyAllowedFields(['name', 'email', 'currency', 'updatedAt']) &&
+        hasRequiredFields(['name', 'email', 'currency', 'updatedAt']) &&
+        validString(data.name, 0, 100) &&
+        isValidEmailOrEmpty(data.email) &&
+        validString(data.currency, 1, 10) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTxn(data) {
+      return hasOnlyAllowedFields(['title', 'amount', 'isExpense', 'date', 'category']) &&
+        hasRequiredFields(['title', 'amount', 'isExpense', 'date', 'category']) &&
+        validString(data.title, 0, 200) &&
+        isNonNegativeNumber(data.amount) &&
+        data.isExpense is bool &&
+        isValidDateString(data.date) &&
+        validString(data.category, 0, 100);
+    }
+
+    function isValidDebt(data) {
+      return hasOnlyAllowedFields(['id', 'personName', 'amount', 'isPayable', 'createdAt', 'phone', 'note', 'isSettled']) &&
+        hasRequiredFields(['id', 'personName', 'amount', 'isPayable', 'createdAt', 'phone', 'note', 'isSettled']) &&
+        validString(data.id, 1, 128) &&
+        validString(data.personName, 0, 150) &&
+        isNonNegativeNumber(data.amount) &&
+        data.isPayable is bool &&
+        isValidDateString(data.createdAt) &&
+        validString(data.phone, 0, 40) &&
+        validString(data.note, 0, 1000) &&
+        data.isSettled is bool;
+    }
+
+    function isValidSavings(data) {
+      return hasOnlyAllowedFields(['id', 'title', 'targetAmount', 'savedAmount', 'createdAt']) &&
+        hasRequiredFields(['id', 'title', 'targetAmount', 'savedAmount', 'createdAt']) &&
+        validString(data.id, 1, 128) &&
+        validString(data.title, 0, 150) &&
+        isNonNegativeNumber(data.targetAmount) &&
+        isNonNegativeNumber(data.savedAmount) &&
+        isValidDateString(data.createdAt);
+    }
+
+    function isValidBudget(data) {
+      return hasOnlyAllowedFields(['id', 'category', 'limitAmount', 'monthKey']) &&
+        hasRequiredFields(['id', 'category', 'limitAmount', 'monthKey']) &&
+        validString(data.id, 1, 128) &&
+        validString(data.category, 0, 100) &&
+        isNonNegativeNumber(data.limitAmount) &&
+        validString(data.monthKey, 7, 20) &&
+        data.monthKey.matches("^\\d{4}-\\d{2}$");
+    }
+
+    function isValidBaki(data) {
+      return hasOnlyAllowedFields(['id', 'customerName', 'phone', 'dueAmount', 'updatedAt', 'note']) &&
+        hasRequiredFields(['id', 'customerName', 'phone', 'dueAmount', 'updatedAt', 'note']) &&
+        validString(data.id, 1, 128) &&
+        validString(data.customerName, 0, 150) &&
+        validString(data.phone, 0, 40) &&
+        isNonNegativeNumber(data.dueAmount) &&
+        isValidDateString(data.updatedAt) &&
+        validString(data.note, 0, 1000);
+    }
+
+    function isValidNote(data) {
+      return hasOnlyAllowedFields(['id', 'title', 'body', 'createdAt']) &&
+        hasRequiredFields(['id', 'title', 'body', 'createdAt']) &&
+        validString(data.id, 1, 128) &&
+        validString(data.title, 0, 200) &&
+        validString(data.body, 0, 10000) &&
+        isValidDateString(data.createdAt);
+    }
+
+    function isValidTask(data) {
+      return hasOnlyAllowedFields(['id', 'title', 'isDone', 'createdAt']) &&
+        hasRequiredFields(['id', 'title', 'isDone', 'createdAt']) &&
+        validString(data.id, 1, 128) &&
+        validString(data.title, 0, 300) &&
+        data.isDone is bool &&
+        isValidDateString(data.createdAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && uidUnchanged() && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId) && uidNotModified() && isValidUserProfile(request.resource.data);
+      allow delete: if isOwner(userId);
+
+      match /txns/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTxn(request.resource.data);
+        allow update: if isOwner(userId) && isValidTxn(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      match /debts/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDebt(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidDebt(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /savings/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidSavings(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidSavings(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /budgets/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidBudget(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidBudget(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /baki/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidBaki(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidBaki(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /notes/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidNote(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidNote(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      match /tasks/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTask(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidTask(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

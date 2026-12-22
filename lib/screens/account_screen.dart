@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import '../services/auth_service.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import 'auth_screen.dart';
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
@@ -169,25 +173,78 @@ class _ProfileTab extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 12),
-            Card(
-              child: Column(
-                children: [
-                  ListTile(
-                    leading: const Icon(Icons.person_outline_rounded),
-                    title: const Text('Edit profile'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => _editProfile(context),
+            StreamBuilder<User?>(
+              stream: AuthService.authStateChanges,
+              builder: (context, snapshot) {
+                final user = snapshot.data ?? AuthService.currentUser;
+                return Card(
+                  child: Column(
+                    children: [
+                      if (user == null) ...[
+                        ListTile(
+                          leading: const Icon(Icons.cloud_outlined,
+                              color: AppTheme.emerald),
+                          title: const Text('Log in / Create Cloud Account'),
+                          subtitle: const Text(
+                              'Sync your data across devices with Firebase'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => const AuthScreen()),
+                          ),
+                        ),
+                      ] else ...[
+                        ListTile(
+                          leading: const Icon(Icons.cloud_done_rounded,
+                              color: AppTheme.emerald),
+                          title: Text(user.email ?? 'Synced Account'),
+                          subtitle: const Text('Connected to Firebase Cloud'),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.sync_rounded),
+                          title: const Text('Sync Now'),
+                          subtitle: const Text('Upload local data to cloud'),
+                          onTap: () async {
+                            await CloudSyncService.syncUpAll(user.uid);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text('Synced to Firebase Cloud!')),
+                              );
+                            }
+                          },
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.logout_rounded,
+                              color: AppTheme.expenseRose),
+                          title: const Text('Log out'),
+                          onTap: () async {
+                            await AuthService.signOut();
+                          },
+                        ),
+                      ],
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.person_outline_rounded),
+                        title: const Text('Edit profile'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => _editProfile(context),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.backup_outlined),
+                        title: const Text('Copy JSON backup'),
+                        subtitle: const Text('Export all local Hisab data'),
+                        trailing: const Icon(Icons.copy_rounded, size: 18),
+                        onTap: () => _exportBackup(context),
+                      ),
+                    ],
                   ),
-                  const Divider(height: 1),
-                  ListTile(
-                    leading: const Icon(Icons.backup_outlined),
-                    title: const Text('Copy JSON backup'),
-                    subtitle: const Text('Export all local Hisab data'),
-                    trailing: const Icon(Icons.copy_rounded, size: 18),
-                    onTap: () => _exportBackup(context),
-                  ),
-                ],
-              ),
+                );
+              },
             ),
           ],
         );
